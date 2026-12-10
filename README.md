@@ -156,7 +156,7 @@ node bin/guard.mjs touchpoints --json
 node bin/guard.mjs touchpoints --only dsh-core-sauce
 node bin/guard.mjs tools --asar <app.asar>                 # 当前工具表面
 node bin/guard.mjs tools --asar <旧> --diff <新>            # 工具/参数变化
-node bin/guard.mjs ghost --asar <app.asar>                 # 运行中的进程是否比磁盘旧
+node bin/guard.mjs ghost                                    # 运行中的进程是否比磁盘旧（自动找安装目录）
 node bin/guard.mjs support-bundle                          # 脱敏诊断，直接贴进 issue
 node bin/guard.mjs support-bundle --out report.md --ghost
 node bin/guard.mjs surfaces export --asar <app.asar>        # 存一份接口面快照（234 KB）
@@ -164,9 +164,13 @@ node bin/guard.mjs surfaces diff <旧.json> <新.json>         # 比两个版本
 node bin/guard.mjs snapshot                                 # 升级前拍一份状态（本机 .cache）
 node bin/guard.mjs snapshot --list
 node bin/guard.mjs snapshot --diff <旧> <新>
+node bin/guard.mjs cookie                                   # 看 dsh-auth cookie 条数（需要 python）
+node bin/guard.mjs cookie --prune                           # 清理（需先关 DSH）
 ```
 
 退出码：`0` 正常，`2` 发现不兼容，`1` 出错。
+
+`cookie` 是唯一一个依赖外部程序的子命令：它调 `lib/prune-cookies.py` 读 Electron 的 cookie 库，所以需要 `python`（或 `python3` / `py`）在 PATH 上。没有 python 时它只报"找不到 python"，不影响其他任何命令。
 
 ### touchpoints：最便宜的一层
 
@@ -212,10 +216,13 @@ node bin/guard.mjs tools --asar <旧.asar> --diff <新.asar>  # 对比两个版�
 就地升级会替换 `app.asar`，而运行中的宿主还在跑它已经加载的旧代码。这之后磁盘上的版本号、目录名、`package.json` 全报新版本，**真正会挂载插件的那个进程还是旧的**。此刻做的任何兼容性判断，都是在拿新版本的接口去比一个跑旧代码的进程——结论通常是反的。
 
 ```bash
-node bin/guard.mjs ghost --asar <app.asar>
+node bin/guard.mjs ghost                    # 自动找安装目录
+node bin/guard.mjs ghost --asar <app.asar>  # 或直接指定
 ```
 
 判据是时间戳而不是版本号：**归档写入时间晚于进程启动时间**，说明那个进程加载的比归档旧。
+
+目录形态的安装（`resources/app/` 解包存在、没有 `app.asar`）会自动改用 `app/` 树里最新的文件时间戳，并在说明里点明看的是哪一棵；空目录仍如实报 `cannot stat`。
 
 Windows 专用（需要进程启动时间）。其他平台返回 `unknown` 而不是猜——一个错误的「没有幽灵」比诚实的「判断不了」更糟，因为这正是你会在错误基座上做决定的那一次。
 
@@ -272,6 +279,18 @@ node bin/guard.mjs snapshot --diff <旧> <新>
 | `autoRestore` | `true` | 配置被清空时从备份还原 |
 | `installLauncher` | `false` | 是否接管桌面快捷方式 |
 
+## 它怎么判兼容（和加载器同一套）
+
+这一层最容易写歪，因为它看起来"差不多就行"，而实际上只要有一条语义对不上，结论就是反的。判据直接对照 `dsh-app-boot` 的 `evaluatePluginCompatibility`：
+
+- **`engines.dsh` 独占**：写了它，就只看它，`peerDependencies` 一律不参与——即使两者结论相反
+- **没写 `engines.dsh` 时，所有 `@deepseek-ai/dsh` 和 `@deepseek-ai/dsh-*` 的 peer 都要满足**。不是只看基包，子包（如 `@deepseek-ai/dsh-web`）也算
+- **`workspace:^` / `workspace:~` / `workspace:*`**：作为 peer 表示"跟当前运行时一致"（视为满足）；写在 `engines.dsh` 里则视为不满足
+- **预发布参与比较**（加载器传 `includePrerelease: true`）。这条尤其重要：桌面端当前就是 `0.2.2-rc.5`，按 npm 默认语义 `>=0.2.0` 会**拒绝**它，那样算出来的"会断"是加载器根本不会执行的
+- **部分版本按 npm 语义展开**：`1.2` = `>=1.2.0-0 <1.3.0-0`，`0.2.x` 同理，`^0.2` = 0.2 线，`^0` = 0.x 线
+
+范围写法无法识别时返回"未知"而不是猜一个真假：报告里单独列 `unknown-range`，不会被算成兼容，也不会被算成不兼容。
+
 ## 它不会做什么
 
 - 默认不联网，不上报任何数据。唯一例外是 `check --remote`：它会去更新源读一次已发布版本号，不下载、不写盘、不上传任何本机信息
@@ -283,6 +302,7 @@ node bin/guard.mjs snapshot --diff <旧> <新>
 ## 已知限制
 
 - **只在 Windows 验证过**（启动包装器依赖 `wscript.exe`）
+- `ghost` 需要宿主进程对本账户可见；看不到进程时如实报 `unknown`，不猜"没有幽灵"
 - 接口面比对覆盖：4 个共享 UI 模块的**导出成员名**、宿主**服务名**、宿主**服务方法名**。方法签名（参数个数、可选性）仍不比较，服务方法也可能定义在基类上而漏检
 - 只在 `0.2.1-rc.5 → 0.2.2-rc.1` 这一次真实升级上验证过，更早的版本对没有样本
 - 还原时的插件校验只做结构检查，**不启动插件验证运行时行为**

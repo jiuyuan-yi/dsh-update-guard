@@ -156,7 +156,7 @@ node bin/guard.mjs touchpoints --json
 node bin/guard.mjs touchpoints --only dsh-core-sauce
 node bin/guard.mjs tools --asar <app.asar>                 # current tool surface
 node bin/guard.mjs tools --asar <old> --diff <new>         # tool/parameter changes
-node bin/guard.mjs ghost --asar <app.asar>                 # is the running process older than disk
+node bin/guard.mjs ghost                                    # is the running process older than disk (finds the install)
 node bin/guard.mjs support-bundle                          # redacted diagnosis, paste into an issue
 node bin/guard.mjs support-bundle --out report.md --ghost
 node bin/guard.mjs surfaces export --asar <app.asar>        # one snapshot, ~234 KB
@@ -164,9 +164,13 @@ node bin/guard.mjs surfaces diff <old.json> <new.json>      # compare versions w
 node bin/guard.mjs snapshot                                 # state snapshot before upgrading
 node bin/guard.mjs snapshot --list
 node bin/guard.mjs snapshot --diff <old> <new>
+node bin/guard.mjs cookie                                   # count dsh-auth cookies (needs python)
+node bin/guard.mjs cookie --prune                           # prune them (close DSH first)
 ```
 
 Exit codes: `0` ok, `2` incompatible plugins found, `1` error.
+
+`cookie` is the only subcommand that needs an external program: it runs `lib/prune-cookies.py` against Electron's cookie database, so `python` (or `python3` / `py`) must be on PATH. Without it that one command reports that python is missing; nothing else is affected.
 
 ### touchpoints: the cheapest tier
 
@@ -212,10 +216,13 @@ Description-only changes are listed separately: they do not break calls, but the
 An in-place upgrade replaces `app.asar` while the running host keeps executing what it already loaded. Afterwards the version on disk, the directory name, and every `package.json` report the NEW version — while the process that would actually mount a plugin is still the OLD code. Compatibility conclusions drawn in that window are attributed to the wrong side, usually inverted.
 
 ```bash
-node bin/guard.mjs ghost --asar <app.asar>
+node bin/guard.mjs ghost                    # finds the install itself
+node bin/guard.mjs ghost --asar <app.asar>  # or point at one
 ```
 
 The signal is timestamps, not versions: if the archive was written after the process started, that process loaded something older.
+
+A directory-mode install (`resources/app/` unpacked, no `app.asar`) falls back to the newest file in that tree and says which tree it read. An empty tree still reports `cannot stat` rather than inventing a timestamp.
 
 Windows only (it needs the process start time). Elsewhere it returns `unknown` rather than guessing — a wrong "no ghost" is worse than an honest "cannot tell", because that is exactly the case where a stale reading gets trusted.
 
@@ -269,6 +276,18 @@ node bin/guard.mjs snapshot --diff <old> <new>
 | `maxAutoLock` | `3` | how many to lock at once |
 | `autoRestore` | `true` | restore config from backup when wiped |
 | `installLauncher` | `false` | take over the desktop shortcut |
+
+## How it decides compatibility (the loader's own rules)
+
+This is the layer most likely to be subtly wrong, because "close enough" produces an inverted verdict. The rules are taken from `evaluatePluginCompatibility` in `dsh-app-boot`:
+
+- **`engines.dsh` decides alone.** When the plugin declares it, `peerDependencies` are never consulted — even when the two disagree.
+- **Without it, every `@deepseek-ai/dsh` and `@deepseek-ai/dsh-*` peer must match.** The base package alone is not the check; sub-packages such as `@deepseek-ai/dsh-web` count too.
+- **`workspace:^` / `workspace:~` / `workspace:*`** as a peer means "whatever the runtime is" (satisfied); the same string in `engines.dsh` is unmet.
+- **Prereleases participate** (the loader passes `includePrerelease: true`). This one matters: the desktop runtime is currently `0.2.2-rc.5`, which npm's default semantics would reject for a plain `>=0.2.0` — so the naive reading reports breakage the loader never applies.
+- **Partial versions expand the npm way**: `1.2` is `>=1.2.0-0 <1.3.0-0`, so is `0.2.x`, `^0.2` is the 0.2 line, `^0` is the 0.x line.
+
+An unparseable range reports *unknown* rather than guessing true or false: it appears as `unknown-range`, counted as neither compatible nor incompatible.
 
 ## What it will not do
 

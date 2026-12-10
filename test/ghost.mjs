@@ -1,4 +1,4 @@
-import { writeFileSync, rmSync } from 'node:fs'
+import { writeFileSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -32,7 +32,6 @@ try {
     check('asarMtime 可解析为日期', real.asarMtime !== null && !Number.isNaN(new Date(real.asarMtime).getTime()), String(real.asarMtime))
     check('reason 非空', typeof real.reason === 'string' && real.reason.length > 0)
     check('processes 是数组', Array.isArray(real.processes))
-
     if (real.processes.length > 0) {
       console.log('\n[3] 进程条目结构')
       const p = real.processes[0]
@@ -62,6 +61,43 @@ try {
     }
   } finally {
     rmSync(fake, { force: true })
+  }
+
+  // Directory-mode install (unpacked resources/app/, no asar). On this machine
+  // that is the only shape that exists, and it used to report "cannot stat a file
+  // that was never there" — an unknown that looked like a failure of the check
+  // rather than a different layout.
+  console.log('\n[5] 目录形态：没有 asar 时用 app/ 树的时间戳')
+  const dirRoot = join(tmpdir(), `ghost-dir-${process.pid}-${Date.now()}`)
+  const appDir = join(dirRoot, 'resources', 'app')
+  mkdirSync(appDir, { recursive: true })
+  try {
+    writeFileSync(join(appDir, 'package.json'), '{"name":"x","version":"0.0.1"}')
+    mkdirSync(join(appDir, 'lib'), { recursive: true })
+    writeFileSync(join(appDir, 'lib', 'index.js'), 'export default 1')
+
+    const r = detectGhost(join(dirRoot, 'resources', 'app.asar'))
+    check('不再报 cannot stat', !/cannot stat/.test(r.reason), r.reason.slice(0, 50))
+    if (r.status === 'unknown') {
+      // No host process visible to this account: the honest answer, and it must
+      // say so rather than blame a missing archive.
+      check('unknown 的原因是没有运行中的宿主', /no running host/.test(r.reason), r.reason.slice(0, 60))
+      check('仍然给出了时间戳', r.asarMtime !== null)
+    } else {
+      check('说明里指出看的是 app/ 树', /unpacked app\/ tree/.test(r.reason), r.reason.slice(0, 70))
+    }
+
+    // An empty app/ tree is genuinely unknowable: do not invent a timestamp.
+    const emptyRoot = join(tmpdir(), `ghost-empty-${process.pid}-${Date.now()}`)
+    mkdirSync(join(emptyRoot, 'resources', 'app'), { recursive: true })
+    try {
+      const e = detectGhost(join(emptyRoot, 'resources', 'app.asar'))
+      check('空 app/ 树仍报 cannot stat', e.status === 'unknown' && /cannot stat/.test(e.reason), e.reason.slice(0, 50))
+    } finally {
+      rmSync(emptyRoot, { recursive: true, force: true })
+    }
+  } finally {
+    rmSync(dirRoot, { recursive: true, force: true })
   }
 } catch (error) {
   console.log(`\n  FAIL  未捕获异常: ${error?.message ?? error}`)

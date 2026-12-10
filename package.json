@@ -1,6 +1,6 @@
 {
   "name": "dsh-update-guard",
-  "version": "0.5.5",
+  "version": "0.5.6",
   "type": "module",
   "scripts": {
     "test": "node test/all.mjs"
@@ -18,7 +18,7 @@
   "dsh": {
     "id": "dsh-update-guard",
     "name": "更新守卫",
-    "version": "0.5.5",
+    "version": "0.5.6",
     "bundle": {
       "patch": "./cordis.patch.yml"
     },
@@ -28,6 +28,10 @@
     }
   },
   "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0",
+    "dsh": ">=0.2.0-rc.1 <0.3.0-0"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/jiuyuan-yi/dsh-update-guard.git"
@@ -47,16 +51,7 @@
     "README.md",
     "README.en.md",
     "LICENSE",
-    "CHANGELOG-0.4.0.md",
-    "CHANGELOG-0.4.1.md",
-    "CHANGELOG-0.4.4-verified.md",
-    "CHANGELOG-0.4.5.md",
-    "CHANGELOG-0.5.0.md",
-    "CHANGELOG-0.5.1.md",
-    "CHANGELOG-0.5.2.md",
-    "CHANGELOG-0.5.3.md",
-    "CHANGELOG-0.5.4.md",
-    "CHANGELOG-0.5.5.md"
+    "CHANGELOG-*.md"
   ],
   "keywords": [
     "dsh",

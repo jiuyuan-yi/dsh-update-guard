@@ -13,8 +13,21 @@ import { readFileSync, existsSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { satisfies } from '../lib/version.mjs'
+import { installedVersion, findInstallRoot } from '../lib/installer.mjs'
+
 const PKG = dirname(dirname(fileURLToPath(import.meta.url)))
 const manifestPath = join(PKG, 'package.json')
+
+/** The DSH build on this machine, or undefined when there is no install. */
+function readInstalledDshVersion () {
+  try {
+    const root = findInstallRoot()
+    return root === undefined ? undefined : installedVersion(root)
+  } catch {
+    return undefined
+  }
+}
 
 let failures = 0
 function check (label, cond, detail = '') {
@@ -55,6 +68,33 @@ const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
 check('package.json 可解析', true)
 check('有 dsh 字段', manifest.dsh !== undefined && typeof manifest.dsh === 'object')
 check('有 bundle.patch', typeof manifest.dsh?.bundle?.patch === 'string', String(manifest.dsh?.bundle?.patch))
+
+// The guard demands that every other plugin declare its range, so it must
+// declare its own. Without this, the first thing the guard reports about itself
+// is that it is unconstrained — and `checkDeclaredRanges` skips this package by
+// name, so nobody would ever see it.
+console.log('\n[1b] 自己也要声明 engines.dsh')
+{
+  const range = manifest.engines?.dsh
+  check('有 engines.dsh', typeof range === 'string', String(range))
+  if (typeof range === 'string') {
+    // It has to accept the runtime this machine is actually running, or the
+    // declaration is worse than none: the loader would refuse to mount us.
+    const runtime = readInstalledDshVersion()
+    if (runtime === undefined) {
+      console.log('  --  找不到本机 DSH 版本，跳过范围自检')
+    } else {
+      check(`本机运行时 ${runtime} 落在声明范围内`, satisfies(runtime, range) === true)
+    }
+    check('拒绝下一个 minor 的预发布', satisfies('0.3.0-0', range) === false)
+  }
+}
+
+console.log('\n[1c] 两个 version 字段必须一致')
+// `version` (npm) and `dsh.version` (what the catalog shows) drift silently;
+// nothing in the host compares them, so the only place to catch it is here.
+check('version === dsh.version', manifest.version === manifest.dsh?.version,
+  `${manifest.version} vs ${manifest.dsh?.version}`)
 
 console.log('\n[2] dsh.client 校验（加载器的规则）')
 let decl

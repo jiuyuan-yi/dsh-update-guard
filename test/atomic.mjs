@@ -5,7 +5,7 @@
  * `cordis.patch.yml`, the guard config. A truncated write there is the exact
  * failure this plugin exists to undo, so the write path itself has to be safe.
  */
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -66,6 +66,52 @@ try {
     atomicWriteFile(p, 'new', { retries: 0 })
     check('retries:0 正常写入', readFileSync(p, 'utf8') === 'new')
     check('没有额外等待', Date.now() - started < 500, 'ms=' + (Date.now() - started))
+  }
+
+  console.log('\n[6] rename 失败后重试必须真的重试')
+  {
+    // The bug this pins: with one shared temp name, attempt 0 created the temp
+    // file, the failed rename left it behind, and attempt 1 died on
+    // writeFileSync(..., {flag:'wx'}) with EEXIST — the retry loop never had a
+    // second chance, and the error named EEXIST instead of the EPERM cause.
+    const p = join(work, 'profile', 'e.json')
+    writeFileSync(p, 'old')
+    let calls = 0
+    const flaky = (from, to) => {
+      calls++
+      if (calls <= 2) {
+        const error = new Error('simulated hold on destination')
+        error.code = 'EPERM'
+        throw error
+      }
+      renameSync(from, to)
+    }
+    atomicWriteFile(p, 'new', { rename: flaky, delayMs: 1 })
+    check('第三次尝试成功落盘', readFileSync(p, 'utf8') === 'new')
+    check('rename 被调用了三次', calls === 3, 'calls=' + calls)
+
+    const leftovers = readdirSync(join(work, 'profile')).filter(f => f.includes('.tmp-'))
+    check('失败的两次没有留下 .tmp-', leftovers.length === 0, leftovers.join(','))
+  }
+
+  console.log('\n[7] 重试用尽后抛出的是 rename 的原因，不是 EEXIST')
+  {
+    const p = join(work, 'profile', 'f.json')
+    writeFileSync(p, 'old')
+    const always = () => {
+      const error = new Error('always held')
+      error.code = 'EPERM'
+      throw error
+    }
+    let threw
+    const started = Date.now()
+    try { atomicWriteFile(p, 'new', { rename: always, delayMs: 1, retries: 3 }) } catch (e) { threw = e }
+    check('抛错', threw instanceof Error)
+    check('错误码是 EPERM（不是重试循环自己的 EEXIST）', threw?.code === 'EPERM', String(threw?.code))
+    check('旧内容未被破坏', readFileSync(p, 'utf8') === 'old')
+    check('确实退避了（>3 次尝试的累计等待）', Date.now() - started >= 4, 'ms=' + (Date.now() - started))
+    const leftovers = readdirSync(join(work, 'profile')).filter(f => f.includes('.tmp-'))
+    check('放弃后不留 .tmp-', leftovers.length === 0, leftovers.join(','))
   }
 } finally {
   rmSync(work, { recursive: true, force: true })

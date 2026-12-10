@@ -32,6 +32,7 @@ import { openAsar } from '../lib/asar.mjs'
 import { detectGhost } from '../lib/ghost.mjs'
 import { readFeedConfig, fetchFeed, versionDistance } from '../lib/feed.mjs'
 import { checkDeclaredRanges } from '../lib/compat.mjs'
+import { renderRemoteReport } from '../lib/remote-report.mjs'
 import { findInstallRoot, installedVersion } from '../lib/installer.mjs'
 
 const PKG_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -104,33 +105,10 @@ if (cmd === 'check' && flag('remote')) {
   }
   if (asJson) out(body)
   else {
-    console.log('\n=== 线上版本 ===\n')
-    console.log(`渠道     : ${config.channel}`)
-    console.log(`已装     : ${installed}`)
-    console.log(`线上     : ${feed.version}`)
-    console.log(`跨度     : ${distance.label}（${distance.kind}）`)
-    console.log(`大小     : ${feed.size ? Math.round(feed.size / 1024 / 1024) + ' MB' : '(未知)'}`)
-    if (feed.releaseDate) console.log(`发布     : ${feed.releaseDate}`)
-    console.log('')
-
-    if (upToDate) {
-      console.log('已是最新，没有可比的东西。\n')
-    } else {
-      console.log(`--- 声明范围检查（不需要下载） ---\n`)
-      const declared = tier1.declared ?? 0
-      const undeclared = tier1.undeclared ?? []
-      const findings = tier1.findings ?? []
-      console.log(`声明了支持范围的插件: ${declared} 个`)
-      console.log(`没声明（不受版本约束）: ${undeclared.length} 个`)
-      if (findings.length === 0) {
-        console.log('\n声明范围里没有插件会被这个版本排除。')
-      } else {
-        console.log(`\n以下 ${findings.length} 个插件的声明范围不覆盖 ${feed.version}：`)
-        for (const f of findings) console.log(`  · ${f.plugin}  ${f.range ?? ''}  ${f.reason ?? ''}`)
-      }
-      console.log('\n注意：这只是版本声明层。插件到底会不会坏，要等安装包下载完做接口面比对。')
-      console.log(`下载完成后运行：node "${join(PKG_DIR, 'bin', 'guard.mjs')}" check\n`)
-    }
+    // Rendered in lib/remote-report.mjs so it can be tested: importing this file
+    // runs it, which is why the remote report had no coverage and shipped two
+    // wrong field names for several releases.
+    for (const line of renderRemoteReport(body, join(PKG_DIR, 'bin', 'guard.mjs'))) console.log(line)
   }
 } else if (cmd === 'check') {
   const r = analyse(ANALYSE_OPTS)
@@ -486,7 +464,15 @@ if (cmd === 'check' && flag('remote')) {
   // Is the running host executing an older build than the one on disk? Every
   // compatibility conclusion is attributed to the wrong side of the upgrade
   // while this is true.
-  const asarPath = opt('asar', join(installRoot ?? '', 'resources', 'app.asar'))
+  //
+  // Without --root this must ASK where DSH is installed. `join(installRoot ?? '',
+  // ...)` fell back to the empty string, so the default invocation stat'ed
+  // `<cwd>/resources/app.asar` — a path under the plugin's own directory that
+  // never exists. The command then reported "cannot stat" for a file nobody
+  // pointed it at, on every machine, and the real answer was never available.
+  const resolvedRoot = installRoot ?? findInstallRoot()
+  const asarPath = opt('asar', resolvedRoot === undefined ? undefined : join(resolvedRoot, 'resources', 'app.asar'))
+  if (asarPath === undefined) fail('找不到 DSH 安装目录；用 --root <dir> 或 --asar <app.asar> 指定')
   const r = detectGhost(asarPath)
   const body = { ok: true, asar: asarPath, ...r }
   if (asJson) out(body)
