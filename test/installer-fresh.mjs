@@ -11,8 +11,9 @@
  *   2. 解包失败时不留半成品（否则下次会被当成可复用的缓存）
  *   3. 缓存的来源标记与安装包身份绑定（换包必须重新解包）
  */
-import { existsSync, readFileSync, writeFileSync, rmSync, mkdirSync, statSync, chmodSync } from 'node:fs'
-import { join, dirname } from 'node:path'
+import { existsSync, readFileSync, writeFileSync, rmSync, mkdirSync, statSync, readdirSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { join, dirname, basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import {
@@ -21,6 +22,7 @@ import {
   findInstallRoot,
   find7z,
   cacheKeyOf,
+  versionFromFileName,
 } from '../lib/installer.mjs'
 
 const PKG = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -31,62 +33,107 @@ function check (label, cond, detail = '') {
   if (!cond) failures++
 }
 
-// This failure-path regression does not need a real DSH install or 7-Zip.
-// A tiny fake 7z extracts a deliberately invalid app.asar. The previous code
-// wrote .source as soon as the file existed, so a failed parse could leave a
-// reusable-looking cache (especially when cleanup was blocked). The new rule
-// is: no stamp until readSurface has parsed the shell bundle successfully.
-if (process.platform !== 'win32') {
-  console.log('\n[0] 解析失败不得留下来源标记（伪 7-Zip）')
-  const fakeRoot = join(tmpdir(), `stamp-fail-${process.pid}`)
-  const work = join(fakeRoot, 'extract-work')
-  const fakeInstaller = join(fakeRoot, 'fake-installer.exe')
-  const fake7z = join(fakeRoot, 'fake-7z.mjs')
-  rmSync(fakeRoot, { recursive: true, force: true })
-  mkdirSync(work, { recursive: true })
-  writeFileSync(fakeInstaller, 'fake installer payload')
-  writeFileSync(join(work, '.source'), 'stale-previous-source', 'utf8')
-  writeFileSync(fake7z, `#!/usr/bin/env node
-import { writeFileSync, mkdirSync } from 'node:fs'
-import { join } from 'node:path'
-const a = process.argv.slice(2)
-if (a[0] === 'l') {
-  const archive = a.at(-1) || ''
-  console.log(archive.toLowerCase().endsWith('.exe') ? '2026-01-01 00:00:00 ..... 100 app-64.7z' : '2026-01-01 00:00:00 ..... 100 resources/app.asar')
-} else if (a[0] === 'e') {
-  const destArg = a.find(x => x.startsWith('-o'))
-  const dest = destArg ? destArg.slice(2) : process.cwd()
-  mkdirSync(dest, { recursive: true })
-  const archive = a[1] || ''
-  if (/app-64\.7z$/i.test(archive)) writeFileSync(join(dest, 'app.asar'), 'not-a-valid-asar')
-  else writeFileSync(join(dest, 'app-64.7z'), 'fake-inner-payload')
-} else process.exit(2)
-`, 'utf8')
-  chmodSync(fake7z, 0o755)
-  try {
-    let parseFailed = false
+// This failure-path regression does not need a real DSH install: it only needs a
+// two-layer archive whose app.asar is deliberately invalid.
+//
+// It used to be a POSIX shell script standing in for 7-Zip, so on Windows it
+// printed "SKIP（当前测试桩使用 POSIX 脚本）" — and because that line has no `SKIP:`
+// marker, the runner counted the suite as fully PASS while this section had never
+// executed. Worse, execFileSync cannot launch a .cmd shim on Windows either
+// (EINVAL), so the POSIX branch was the only way that stub could ever work.
+//
+// The fix is to stop faking the extractor. 7-Zip can build the fixture itself:
+// `resources/app.asar` -> `app-64.7z` -> `installer.exe`, the exact shape
+// readShellBundleFromInstaller expects. The test is then real on every platform
+// and exercises the same code path as a shipped installer.
+{
+  const seven = find7z()
+  const label = '\n[0] 解析失败不得留下来源标记（真实两层归档 + 无效 app.asar）'
+  if (seven === undefined) {
+    console.log(`${label}\n  无法验证：找不到 7-Zip（整份测试随后会因缺少安装包而跳过）`)
+  } else {
+    console.log(label)
+    const fakeRoot = join(tmpdir(), `stamp-fail-${process.pid}`)
+    const cacheRoot = join(fakeRoot, 'cache')
+    const stage = join(fakeRoot, 'stage')
+    rmSync(fakeRoot, { recursive: true, force: true })
+    mkdirSync(join(stage, 'resources'), { recursive: true })
+    // The cache root must exist before the call: `readShellBundleFromInstaller`
+    // takes a lock by mkdir-ing inside it, and a missing parent fails there —
+    // which "passes" the throws-a-ParseError check for entirely the wrong reason,
+    // with no work directory to inspect afterwards.
+    mkdirSync(cacheRoot, { recursive: true })
+    writeFileSync(join(stage, 'resources', 'app.asar'), 'not-a-valid-asar')
+
+    // Build: app.asar -> app-64.7z -> installer.exe
+    execFileSync(seven, ['a', join(fakeRoot, 'app-64.7z'), join('resources', 'app.asar')], {
+      cwd: stage, stdio: 'ignore', windowsHide: true,
+    })
+    const installer = join(fakeRoot, 'installer.exe')
+    execFileSync(seven, ['a', installer, join(fakeRoot, 'app-64.7z')], { stdio: 'ignore', windowsHide: true })
+
     try {
-      readShellBundleFromInstaller(fakeInstaller, { cacheRoot: fakeRoot, sevenZip: fake7z, keepTemp: true })
-    } catch { parseFailed = true }
-    check('无效 app.asar 确实触发解析失败', parseFailed)
-    check('失败后不保留 app.asar 来源标记', !existsSync(join(work, '.source')))
-    check('失败现场的 app.asar 保留用于诊断', existsSync(join(work, 'app.asar')))
-  } finally { rmSync(fakeRoot, { recursive: true, force: true }) }
-} else {
-  console.log('\n[0] 解析失败不得留下来源标记：SKIP（当前测试桩使用 POSIX 脚本）')
+      let parseFailed = false
+      try {
+        readShellBundleFromInstaller(installer, { cacheRoot, sevenZip: seven, keepTemp: true })
+      } catch { parseFailed = true }
+      const work = join(cacheRoot, 'extract-work')
+      check('无效 app.asar 确实触发解析失败', parseFailed)
+      check('失败后不保留来源标记', !existsSync(join(work, '.source')))
+      check('失败现场的 app.asar 保留用于诊断', existsSync(join(work, 'app.asar')))
+    } finally { rmSync(fakeRoot, { recursive: true, force: true }) }
+  }
 }
 
 const root = findInstallRoot()
-const pending = root === undefined ? undefined : findPendingUpdate(root)
+
+/**
+ * Find an installer to test against.
+ *
+ * The original condition was `findPendingUpdate(root)` only — a *pending* update
+ * sitting in the updater cache. That is the narrowest possible moment: the app
+ * deletes it right after installing, so on a normally-updated machine the file is
+ * never there, and this suite reported SKIP forever while a perfectly good 300 MB
+ * NSIS archive sat in `installers/` the whole time.
+ *
+ * Order: explicit override, then a pending update (most realistic), then the
+ * newest archive the guard itself keeps for runtime self-heal. All three go
+ * through the same extraction path, so any of them verifies the thing this test
+ * is about.
+ */
+function findFixtureInstaller () {
+  const explicit = process.env.DSH_GUARD_TEST_INSTALLER
+  if (explicit && existsSync(explicit)) return { installer: explicit, version: versionFromFileName(basename(explicit)), source: 'env' }
+
+  const pending = root === undefined ? undefined : findPendingUpdate(root)
+  if (pending !== undefined) return { ...pending, source: 'pending' }
+
+  // runtime self-heal keeps its own copy here; .gitignore deliberately excludes it
+  const dir = join(PKG, 'installers')
+  let names = []
+  try { names = readdirSync(dir).filter(f => /\.exe$/i.test(f)) } catch { /* none */ }
+  const newest = names
+    .map(f => ({ f, at: statSync(join(dir, f)).mtimeMs }))
+    .sort((a, b) => b.at - a.at)[0]
+  if (newest === undefined) return undefined
+  return {
+    installer: join(dir, newest.f),
+    version: versionFromFileName(newest.f),
+    source: 'installers/',
+  }
+}
+
+const pending = findFixtureInstaller()
 const seven = find7z()
 
 if (pending === undefined || seven === undefined) {
-  console.log('SKIP: 没有待安装的更新包，或找不到 7-Zip；这条测试需要真实安装包')
+  console.log('SKIP: 找不到任何真实安装包，或找不到 7-Zip')
+  console.log('      可以用 DSH_GUARD_TEST_INSTALLER=<path to installer.exe> 指定')
   console.log('ALL PASS (skipped)')
   process.exit(0)
 }
 
-console.log(`  安装包: ${pending.installer}`)
+console.log(`  安装包: ${pending.installer}  (来源: ${pending.source})`)
 
 // 每次用独立目录，绝不碰真实 .cache，也绝不依赖上一次运行留下的东西。
 const cacheRoot = join(tmpdir(), `fresh-${process.pid}`)

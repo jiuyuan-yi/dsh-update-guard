@@ -24,10 +24,19 @@ for (const file of files) {
   const r = spawnSync(process.execPath, [join(DIR, file)], { encoding: 'utf8', timeout: 180000 })
   const out = (r.stdout ?? '') + (r.stderr ?? '')
   let status = 'FAIL'
-  // SKIP is checked FIRST. A test that skips commonly also prints
+  // Exit code decides first. Suites use 3 for "ran, but some sections were not
+  // covered" (e2e does exactly that), and they still print `ALL PASS (n 段未覆盖)`
+  // on the way out — so a text-only rule counted a partially-unverified suite as
+  // a full pass. That is the same mistake this runner's header warns about, just
+  // one level down.
+  if (r.status === 3) status = 'UNVERIFIED'
+  else if (r.status !== 0) status = 'FAIL'
+  // SKIP is checked before PASS. A test that skips commonly also prints
   // "ALL PASS (skipped)", and deciding PASS first made a completely unexecuted
   // test look green — which inflated this suite's headline number.
-  if (/SKIP:/.test(out) && r.status === 0) status = 'UNVERIFIED'
+  // `SKIP` without a colon is matched too: e2e prints "  SKIP  没有待安装的更新包"
+  // and that line used to be invisible to this check.
+  else if (/\bSKIP\b/.test(out)) status = 'UNVERIFIED'
   else if (/ALL PASS/.test(out)) status = 'PASS'
   else if (r.status === 0 && /生成成功|"ok": true/.test(out)) status = 'PASS'
   rows.push({ file, status, code: r.status, out })
