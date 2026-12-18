@@ -89,3 +89,29 @@ engines.dsh: >=0.2.0-rc.1 <0.3.0-0
   `>=20.0.0` 和 CI 的 Node 22 一致。
 - 「预发布参与比较」一节的例子换成当前的 `0.3.0-rc.2`，不再把
   `0.2.2-rc.5` 说成桌面端当前运行时。
+
+## 合入社区 PR（作者：xiaobaifly7）
+
+发版前扫了一遍仓库里挂着的两个 open PR，都基于同一个 `main`、改动文件零重叠、
+各自带了回归测试，一并合入 0.5.7。
+
+### PR #2：按 `DSH_HOME` 找 loader 实际启动的 profile
+
+`defaultProfileDir()` 原来只看 `DSH_PROFILE_DIR`，再退回 `~/.dsh/profiles/<name>`。
+loader 用 `$DSH_HOME/profiles/<name>` 启动 profile；当 `DSH_HOME` 被重定向而用户
+目录没变时（便携安装、隔离环境），守卫会分析、锁定、恢复一份并没有在跑的
+profile。现在顺序是：显式 `DSH_PROFILE_DIR` → `$DSH_HOME/profiles/<profile>`（目录
+确实存在才算）→ `~/.dsh/profiles/<profile>`，没设 `DSH_HOME` 的机器行为不变。
+新增 `test/profile-dir.mjs`，四条路径都覆盖。
+
+### PR #1：设置面板改在 worker 线程构建
+
+0.5.2 把分析搬进了 worker，但面板的 `panelFor()` 还在宿主线程上同步跑：扫全部
+插件源码 + 查宿主进程启动时间，65 个插件的 profile 上一次刷新请求占用调用线程
+约 1.1 秒。现在 `analysis-worker.mjs` 接受 `task: 'panel'`，`index.js` 的
+`runInWorker()` 分析、面板共用，路由 `await` provider 的 Promise（拒绝时照旧 500
+带原因），`panel.mjs` 的缓存写入改走 `atomicWriteFile`——启动预热与面板请求可能
+落在不同 worker 上，不能再互相写出半截文件。预热失败也会记日志，不再静默吞掉。
+新增用例在 `test/analysis-worker.mjs` [4] 与 `test/routes.mjs` [8b]。
+
+合入后全套：**44 项通过，无失败、无跳过**。
