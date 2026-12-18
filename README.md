@@ -108,7 +108,7 @@ runtime 恢复        10.2 秒，6144 个文件，SKILL.md 回来
 
 ## 安装
 
-需要 Node.js 18+、Windows、DSH 桌面端。
+需要 Node.js 20+、Windows、DSH 桌面端。
 
 ```bash
 dsh plugin --profile web add dsh-update-guard
@@ -286,7 +286,7 @@ node bin/guard.mjs snapshot --diff <旧> <新>
 - **`engines.dsh` 独占**：写了它，就只看它，`peerDependencies` 一律不参与——即使两者结论相反
 - **没写 `engines.dsh` 时，所有 `@deepseek-ai/dsh` 和 `@deepseek-ai/dsh-*` 的 peer 都要满足**。不是只看基包，子包（如 `@deepseek-ai/dsh-web`）也算
 - **`workspace:^` / `workspace:~` / `workspace:*`**：作为 peer 表示"跟当前运行时一致"（视为满足）；写在 `engines.dsh` 里则视为不满足
-- **预发布参与比较**（加载器传 `includePrerelease: true`）。这条尤其重要：桌面端当前就是 `0.2.2-rc.5`，按 npm 默认语义 `>=0.2.0` 会**拒绝**它，那样算出来的"会断"是加载器根本不会执行的
+- **预发布参与比较**（加载器传 `includePrerelease: true`）。这条尤其重要：桌面端长期只发预发布（例如 `0.3.0-rc.2`），按 npm 默认语义 `>=0.2.0` 会**拒绝**它，那样算出来的"会断"是加载器根本不会执行的
 - **部分版本按 npm 语义展开**：`1.2` = `>=1.2.0-0 <1.3.0-0`，`0.2.x` 同理，`^0.2` = 0.2 线，`^0` = 0.x 线
 
 范围写法无法识别时返回"未知"而不是猜一个真假：报告里单独列 `unknown-range`，不会被算成兼容，也不会被算成不兼容。

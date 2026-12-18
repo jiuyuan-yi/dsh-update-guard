@@ -1,6 +1,6 @@
 {
   "name": "dsh-update-guard",
-  "version": "0.5.6",
+  "version": "0.5.7",
   "type": "module",
   "scripts": {
     "test": "node test/all.mjs"
@@ -18,7 +18,7 @@
   "dsh": {
     "id": "dsh-update-guard",
     "name": "更新守卫",
-    "version": "0.5.6",
+    "version": "0.5.7",
     "bundle": {
       "patch": "./cordis.patch.yml"
     },
@@ -30,7 +30,7 @@
   "license": "MIT",
   "engines": {
     "node": ">=20.0.0",
-    "dsh": ">=0.2.0-rc.1 <0.3.0-0"
+    "dsh": ">=0.2.0-rc.1 <0.4.0-0"
   },
   "repository": {
     "type": "git",

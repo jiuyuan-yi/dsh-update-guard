@@ -86,7 +86,14 @@ console.log('\n[1b] 自己也要声明 engines.dsh')
     } else {
       check(`本机运行时 ${runtime} 落在声明范围内`, satisfies(runtime, range) === true)
     }
-    check('拒绝下一个 minor 的预发布', satisfies('0.3.0-0', range) === false)
+    // 声明覆盖 0.2 线（从 0.2.0-rc.1 起）到 0.3 线。边界要钉住两头：
+    // 低于下界的预发布拒绝，0.3 线的预发布和正式版接受，下一个 minor
+    // 的第一枚预发布（0.4.0-0）已经越界。
+    check('接受下界 0.2.0-rc.1', satisfies('0.2.0-rc.1', range) === true)
+    check('拒绝低于下界的 0.2.0-rc.0', satisfies('0.2.0-rc.0', range) === false)
+    check('接受 0.3 线的预发布 0.3.0-rc.2', satisfies('0.3.0-rc.2', range) === true)
+    check('接受 0.3 线的正式版 0.3.9', satisfies('0.3.9', range) === true)
+    check('拒绝下一个 minor 的预发布 0.4.0-0', satisfies('0.4.0-0', range) === false)
   }
 }
 

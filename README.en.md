@@ -108,7 +108,7 @@ The 3 skipped suites are not passes and are not reported as such: `test/all.mjs`
 
 ## Install
 
-Node.js 18+, Windows, DSH desktop.
+Node.js 20+, Windows, DSH desktop.
 
 ```bash
 dsh plugin --profile web add dsh-update-guard
@@ -284,7 +284,7 @@ This is the layer most likely to be subtly wrong, because "close enough" produce
 - **`engines.dsh` decides alone.** When the plugin declares it, `peerDependencies` are never consulted — even when the two disagree.
 - **Without it, every `@deepseek-ai/dsh` and `@deepseek-ai/dsh-*` peer must match.** The base package alone is not the check; sub-packages such as `@deepseek-ai/dsh-web` count too.
 - **`workspace:^` / `workspace:~` / `workspace:*`** as a peer means "whatever the runtime is" (satisfied); the same string in `engines.dsh` is unmet.
-- **Prereleases participate** (the loader passes `includePrerelease: true`). This one matters: the desktop runtime is currently `0.2.2-rc.5`, which npm's default semantics would reject for a plain `>=0.2.0` — so the naive reading reports breakage the loader never applies.
+- **Prereleases participate** (the loader passes `includePrerelease: true`). This one matters: the desktop ships prereleases for long stretches (for example `0.3.0-rc.2`), which npm's default semantics would reject for a plain `>=0.2.0` — so the naive reading reports breakage the loader never applies.
 - **Partial versions expand the npm way**: `1.2` is `>=1.2.0-0 <1.3.0-0`, so is `0.2.x`, `^0.2` is the 0.2 line, `^0` is the 0.x line.
 
 An unparseable range reports *unknown* rather than guessing true or false: it appears as `unknown-range`, counted as neither compatible nor incompatible.
