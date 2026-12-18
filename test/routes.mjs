@@ -133,6 +133,18 @@ try {
     check('刷新后不再是缓存', fresh.body.cached === false)
   }
 
+  console.log('\n[8b] 面板 provider 在后台线程构建时返回 Promise')
+  {
+    const h2 = createHandlers(dir, () => null, async (refresh) => ({
+      payload: { ok: true, plugins: [], ghost: { status: 'clean' } }, cached: !refresh, ageMs: 0,
+    }))
+    const r = await call(h2.getPanel, { method: 'GET', url: `${ROUTE_PREFIX}/panel.json` })
+    check('等到结果再回复', r.status === 200 && r.body.panel?.ghost?.status === 'clean', JSON.stringify(r.body))
+    const failing = createHandlers(dir, () => null, async () => { throw new Error('worker exited') })
+    const f = await call(failing.getPanel, { method: 'GET', url: `${ROUTE_PREFIX}/panel.json` })
+    check('后台失败回 500 并带原因', f.status === 500 && /worker exited/.test(f.body.error ?? ''), JSON.stringify(f.body))
+  }
+
   console.log('\n[9] 没有 provider 时面板明确不可用，而不是 500')
   {
     const h3 = createHandlers(dir, () => null)

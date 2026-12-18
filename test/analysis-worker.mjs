@@ -89,6 +89,15 @@ try {
     // loop kept running, which is the property the host depends on.
     check('事件循环没有被阻塞', ticks > 0, 'ticks=' + ticks)
   }
+
+  console.log('\n[4] task=panel 在同一个 worker 里构建设置面板')
+  {
+    const panel = await runWorker({ task: 'panel', profileDir: profile, cacheRoot, ghost: false, refresh: true })
+    check('返回面板数据', Array.isArray(panel?.payload?.plugins), JSON.stringify(panel).slice(0, 200))
+    check('刷新时不读缓存', panel?.cached === false)
+    const again = await runWorker({ task: 'panel', profileDir: profile, cacheRoot, ghost: false })
+    check('再次请求命中 worker 写下的缓存', again?.cached === true)
+  }
 } finally {
   rmSync(work, { recursive: true, force: true })
 }
